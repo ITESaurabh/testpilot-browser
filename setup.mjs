@@ -2,7 +2,8 @@ import { createInterface } from 'node:readline';
 import { execSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
+import { homedir } from 'node:os';
 
 const kit = fileURLToPath(new URL('.', import.meta.url));
 const configPath = join(kit, 'config.json');
@@ -26,6 +27,12 @@ const yes = (a) => /^y/i.test(a);
 const port = Number(await ask('Debugging port', old.port ?? 9333));
 const headless = (await ask('Default window: visible or headless', old.headless ? 'headless' : 'visible')).startsWith('h');
 const extension = yes(await ask('Install the issue extension (y/n)', old.extension === false ? 'n' : 'y'));
+const APPS = ['claude-code', 'claude-desktop', 'cursor', 'vscode'];
+const appsAnswer = await ask(
+  'Register the MCP server with (numbers, comma-separated, 0 for none)\n  1 Claude Code, 2 Claude Desktop, 3 Cursor, 4 VS Code\n',
+  old.apps ? old.apps.map((a) => APPS.indexOf(a) + 1).join(',') || '0' : '1',
+);
+const apps = [...new Set(appsAnswer.split(/[\s,]+/).map(Number).filter((n) => n >= 1 && n <= 4))].map((n) => APPS[n - 1]);
 rl.close();
 
 if (!Number.isInteger(port) || port < 1024 || port > 65535) {
@@ -56,5 +63,48 @@ const prefs = existsSync(prefsPath) ? JSON.parse(readFileSync(prefsPath, 'utf8')
 prefs.download = { ...prefs.download, default_directory: downloads, prompt_for_download: false, directory_upgrade: true };
 writeFileSync(prefsPath, JSON.stringify(prefs));
 
-writeFileSync(configPath, JSON.stringify({ port, headless, extension, chrome }, null, 2) + '\n');
-console.log(`\nWrote config.json. Start the browser with ${process.platform === 'win32' ? 'browser.cmd' : './browser'}.`);
+writeFileSync(configPath, JSON.stringify({ port, headless, extension, chrome, apps }, null, 2) + '\n');
+console.log('\nWrote config.json.');
+
+const win = process.platform === 'win32';
+// Absolute node path because GUI apps like Claude Desktop often start without the shell's PATH.
+const server = { command: process.execPath, args: [join(kit, 'mcp.mjs')] };
+const appConfig = win
+  ? process.env.APPDATA
+  : process.platform === 'darwin'
+    ? join(homedir(), 'Library', 'Application Support')
+    : process.env.XDG_CONFIG_HOME || join(homedir(), '.config');
+
+function register(file, key, entry) {
+  let json = {};
+  if (existsSync(file)) {
+    try {
+      json = JSON.parse(readFileSync(file, 'utf8').trim() || '{}');
+    } catch {
+      // Don't rewrite a file we can't parse (VS Code allows comments); the user's other servers live there.
+      console.warn(`Skipped ${file}: not plain JSON. Add this under "${key}" by hand:\n"testpilot": ${JSON.stringify(entry, null, 2)}`);
+      return;
+    }
+  }
+  json[key] = { ...json[key], testpilot: entry };
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(json, null, 2) + '\n');
+  console.log(`Registered in ${file}`);
+}
+
+for (const app of apps) {
+  if (app === 'claude-code') {
+    try {
+      // Remove first so a re-run replaces the old entry instead of failing on the duplicate name.
+      try { execSync('claude mcp remove testpilot --scope user', { stdio: 'ignore' }); } catch {}
+      execSync(`claude mcp add --scope user testpilot -- "${server.command}" "${server.args[0]}"`, { stdio: 'inherit' });
+    } catch {
+      console.warn('Could not register with Claude Code. Is the claude command on your PATH?');
+    }
+  } else if (app === 'claude-desktop') register(join(appConfig, 'Claude', 'claude_desktop_config.json'), 'mcpServers', server);
+  else if (app === 'cursor') register(join(homedir(), '.cursor', 'mcp.json'), 'mcpServers', server);
+  else if (app === 'vscode') register(join(appConfig, 'Code', 'User', 'mcp.json'), 'servers', { type: 'stdio', ...server });
+}
+
+if (apps.length) console.log('Restart those apps to load the server. It starts the kit browser when an agent first connects.');
+console.log(`Start the browser with ${win ? 'browser.cmd' : './browser'}.`);
