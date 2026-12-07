@@ -17,8 +17,9 @@ Tested on Windows so far. The macOS and Linux scripts exist but haven't been run
 - Downloads Chrome for Testing into `chrome/`; it doesn't touch the Chrome you browse with
 - Keeps logins and cookies in `profile/` between sessions, so agents don't have to sign in every time
 - Saves browser downloads to `downloads/` inside the folder
-- Opens the browser when an agent first uses a browser tool, not when the app starts
+- Opens the browser when an agent first uses a browser tool, not when the app starts. If the agent then opens its own tab, the blank tab Chrome started with is closed
 - Lets agents use only the kit's own browser. If some other Chrome holds the debugging port, tool calls fail with a message and agents are told not to start their own
+- Tells agents to close the tabs they open when they're done with them, unless they'll come back to them later in the task
 - Turns off chrome-devtools-mcp's usage statistics and its CrUX lookups, which would send page URLs to Google
 
 ## Setup
